@@ -1,0 +1,63 @@
+{
+  "manifest_version": 3,
+  "name": "材境 · Chrome 搜图连接器",
+  "description": "用本次选区图片在当前浏览器搜索 Pinterest 镜头、花瓣相似图片、百度识图和 Google Lens。",
+  "version": "2.2.0",
+  "minimum_chrome_version": "118",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.pinterest.com/*",
+    "https://*.pinterest.com/*",
+    "https://*.pinterest.com.au/*",
+    "https://*.pinterest.co.uk/*",
+    "https://*.pinterest.ca/*",
+    "https://*.pinterest.de/*",
+    "https://*.pinterest.fr/*",
+    "https://*.pinterest.jp/*",
+    "https://*.pinterest.es/*",
+    "https://*.pinterest.it/*",
+    "https://*.pinterest.co.kr/*",
+    "https://*.pinimg.com/*",
+    "https://huaban.com/*",
+    "https://*.huaban.com/*",
+    "https://*.huabanimg.com/*",
+    "https://*.baidu.com/*",
+    "https://*.bdimg.com/*",
+    "https://*.google.com/*",
+    "https://*.google.com.au/*",
+    "https://*.google.co.uk/*",
+    "https://*.google.co.jp/*",
+    "https://*.google.com.hk/*",
+    "https://*.google.com.tw/*",
+    "https://*.google.com.sg/*",
+    "https://*.bdstatic.com/*",
+    "https://*.gstatic.com/*",
+    "https://*.googleusercontent.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "http://*/*",
+        "https://106-55-7-68.sslip.io/*",
+        "https://material-team--hl226-desktop-r4450nf.uua2a.ai/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_title": "材境：在当前 Chrome 中打开网站"
+  }
+}
