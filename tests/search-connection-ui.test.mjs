@@ -28,15 +28,15 @@ async function harness({version=null,remote=false}={}){
   const context=vm.createContext({S,providers,window,document,Date,location:new URL(remote?'http://192.168.1.10:4177/':'http://localhost:4177/'),$:node,clearTimeout(){},setTimeout(){return 1;},pollTimer:null,searchImage:()=> 'exact-selected-image',active:()=>S.regions[0],query:()=> 'materials',showResult(){},resetPanes(){S.panes=['pinterest','huaban','baidu','google'].map(id=>({id}));},updatePane(){},renderPanes(){},searchSummary:()=> 'summary',toast(){},api:async(url,body)=>{calls.push({url,body});return url==='/api/search/direct/baidu'?{pane:{id:'baidu'},directId:'direct-run'}:{id:'service-run',state:'settled',panes:[]};}});
   vm.runInContext(ui,context);await tick();
   vm.runInContext(lifecycle+polling,context);
-  return {context,S,calls,node,banner:created[0],get opens(){return opens;},get scrolls(){return scrolls;},version(value){currentVersion=value;},start:()=>context.startSearch(),stop:()=>context.stopRun()};
+  return {context,S,calls,node,dialog:created[3],banner:created[0],get opens(){return opens;},get scrolls(){return scrolls;},version(value){currentVersion=value;},start:()=>context.startSearch(),stop:()=>context.stopRun()};
 }
 
-for(const version of [null,'2.0.9','2.1.0','2.1.1','2.1.2','2.2.0']){
+for(const version of [null,'2.0.9','2.1.0','2.1.1','2.1.2','2.2.0','2.2.2','2.2.3','2.2.4','2.3.0','3.0.0']){
   test(`search remains in the board with connector ${version||'disconnected'}`,async()=>{
     const h=await harness({version});await h.start();await h.start();
     assert.equal(h.opens,0);assert.equal(h.scrolls,0);
     const searches=h.calls.filter(c=>c.command==='start');
-    assert.equal(searches.length,version==='2.2.0'?2:0);
+    assert.equal(searches.length,['2.2.3','2.2.4','2.3.0','3.0.0'].includes(version)?2:0);
     for(const call of searches)assert.equal(call.payload.image,'exact-selected-image');
     const service=h.calls.filter(c=>c.url==='/api/search/runs');
     assert.equal(service.length,2-searches.length);
@@ -57,7 +57,7 @@ test('disconnect clears obsolete upgrade state and reconnect can search immediat
   const h=await harness({version:'2.0.9'});
   assert.equal(h.banner.dataset.outdated,'true');h.version(null);
   await h.start();assert.equal(h.banner.dataset.connected,'false');assert.equal(h.banner.dataset.outdated,'false');
-  h.version('2.2.0');await h.start();assert.equal(h.S.run,'chrome-run');assert.equal(h.opens,0);
+  h.version('2.2.3');await h.start();assert.equal(h.S.run,'chrome-run');assert.equal(h.opens,0);
 });
 
 test('remote clients stay in automatic mode with a truthful disconnected status',async()=>{
@@ -66,9 +66,9 @@ test('remote clients stay in automatic mode with a truthful disconnected status'
   await h.start();assert.equal(h.opens,0);assert.equal(h.calls.filter(c=>c.url==='/api/search/runs').length,1);
 });
 
-test('only the explicit open Chrome button can open a new Chrome window',async()=>{
+test('connection settings never launch a separate Chrome window, including the former open button',async()=>{
   const h=await harness();await h.start();assert.equal(h.opens,0);
-  await h.node('#chrome-open').onclick();assert.equal(h.opens,1);
+  await h.node('#chrome-open').onclick();assert.equal(h.opens,0);assert.equal(h.dialog.open,true);
 });
 
 test('stopping an in-flight connection check never opens Chrome or submits a late search',async()=>{

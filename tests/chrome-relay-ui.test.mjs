@@ -30,21 +30,14 @@ function dashboard(relay,{extension=false,team=false,href='http://localhost:4177
   return {window,commands,events,result,close(){window.dispatchEvent({type:'pagehide'});}};
 }
 
-test('preview delegates one unchanged crop to real bridge protocol and receives the same result links',async()=>{
+test('a dashboard without its own connector cannot borrow another window or server session',async()=>{
   const relay=chromeRelay({waitMs:25}),chrome=dashboard(relay,{extension:true}),preview=dashboard(relay);
   try{
     assert.equal((await chrome.window.MaterialChrome.call('ping',{},10)).connected,true);
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.equal((await preview.window.MaterialChrome.call('ping',{},10)).bridge,'relay');
-    const run=await preview.window.MaterialChrome.call('start',{image,query:'ceiling'});
-    assert.deepEqual(run,chrome.result);
-    const starts=chrome.commands.filter(x=>x.command==='start');assert.equal(starts.length,1);assert.equal(starts[0].payload.image,image);
-    assert.equal((await preview.window.MaterialChrome.call('poll',{runId:run.id})).panes[0].url,run.panes[0].url);
-    const focused=await preview.window.MaterialChrome.call('action',{runId:run.id,provider:'huaban',action:{type:'focus'}});
-    assert.equal(focused.url,run.panes[0].url);
-    await preview.window.MaterialChrome.call('stop',{runId:run.id});
-    assert.ok(chrome.events.some(e=>e.type==='material-chrome-relay'&&e.detail.command==='start'));
-    assert.ok(chrome.events.some(e=>e.type==='material-chrome-relay'&&e.detail.command==='poll'));
+    relay.register({clientId:'other-window',version:'2.2.3'});
+    assert.equal(relay.status().available,true);
+    await assert.rejects(preview.window.MaterialChrome.call('ping',{},10),/没有收到/);
+    assert.equal(chrome.commands.filter(x=>x.command==='start').length,0);
   }finally{preview.close();chrome.close();relay.close();}
 });
 

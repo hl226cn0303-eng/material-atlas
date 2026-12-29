@@ -14,12 +14,12 @@ test('team connector only accepts new native cards from its own tab and refuses 
     action:{onClicked:event},
     tabs:{
       onUpdated:event,onRemoved:event,
-      async create({url}){const id=tabs.size+1;visits.push(url);tabs.set(id,{id,url,status:'complete'});return tabs.get(id);},
+      async create({url,windowId,active}){assert.equal(windowId,sender.tab.windowId);assert.equal(active,false);const id=tabs.size+1;visits.push(url);tabs.set(id,{id,url,status:'complete'});return tabs.get(id);},
       async get(id){return tabs.get(id);},async remove(id){tabs.delete(id);},
       async update(id,{url}){visits.push(url);Object.assign(tabs.get(id),{url});}
     },
     scripting:{async executeScript({func,args,world}){
-      assert.equal(world,'ISOLATED');
+      assert.equal(world,'MAIN');
       const id=args[0],pin=id==='pinterest';
       if(func.name==='chooseSearchFile'){
         uploads.push([id,args[1]]);return [{result:{submitted:true,before:[old],stage:'file_selected'}}];

@@ -9,7 +9,8 @@ export const providers=[
 const PRIVATE_LAN_HOST=/^(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
 const GOOGLE_HOST=/(^|\.)google\.(com|com\.au|co\.uk|co\.jp|com\.hk|com\.tw|com\.sg|de|fr|ca)$/i;
 const PINTEREST_HOST=native.pinterest;
-export function studioURL(value){try{const u=new URL(value);if(u.username||u.password)return false;if(['https://material-team--hl226-desktop-r4450nf.uua2a.ai','https://106-55-7-68.sslip.io'].includes(u.origin))return u.pathname==='/';return u.protocol==='http:'&&PRIVATE_LAN_HOST.test(u.hostname)&&(u.port==='4177'||['4277','4278','4280'].includes(u.port)&&['localhost','127.0.0.1'].includes(u.hostname)&&u.pathname==='/'||u.port==='4180'&&u.pathname.startsWith('/s/material-atlas/'));}catch{return false;}}
+const TEAM_HOST=/^(?:material-team--hl226-desktop-r4450nf\.uua2a\.ai|106-55-7-68\.sslip\.io)$/i;
+export function studioURL(value){try{const u=new URL(value);if(u.username||u.password)return false;if(u.protocol==='https:'&&TEAM_HOST.test(u.hostname))return u.pathname==='/';return u.protocol==='http:'&&PRIVATE_LAN_HOST.test(u.hostname)&&(u.port==='4177'||u.port==='4191'||['4277','4280'].includes(u.port)&&['localhost','127.0.0.1'].includes(u.hostname)&&u.pathname==='/'||u.port==='4180'&&u.pathname.startsWith('/s/material-atlas/'));}catch{return false;}}
 export function providerPage(id,value){try{const u=new URL(value),host={zcool:/(^|\.)zcool\.com\.cn$/,pinterest:PINTEREST_HOST,huaban:/(^|\.)huaban\.com$/,baidu:/(^|\.)baidu\.com$/,google:GOOGLE_HOST}[id];return u.protocol==='https:'&&!u.username&&!u.password&&!!host?.test(u.hostname);}catch{return false;}}
 export function imageResult(id,value){try{const u=new URL(value);if(!providerPage(id,value))return false;
   if(id==='baidu')return u.hostname==='graph.baidu.com'&&u.pathname==='/s';

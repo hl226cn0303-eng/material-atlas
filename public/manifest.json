@@ -1,7 +1,7 @@
 {
-  "name": "材境 · 便携版",
-  "short_name": "材境",
-  "description": "在本机搜图、改图、比较材料费用，保存选材依据和项目看板。",
+  "name": "魔镜 · AI方案比选与协同平台 · 团队版",
+  "short_name": "魔镜",
+  "description": "在手机或电脑上搜材料、改图、记录选材依据，与同事共享项目看板。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

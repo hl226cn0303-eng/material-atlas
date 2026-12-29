@@ -1,0 +1,9 @@
+/* Pomelo-inspired intake refinement: a single clear first action, without changing the app flow. */
+.intake-links{display:flex;align-items:center;gap:16px;margin-top:22px}
+.intake-links>span{font-size:11px;color:var(--muted)}
+.intake-links .underlined{margin-top:0}
+.intake-next{display:flex;align-items:flex-start;gap:12px;padding:16px 5px 3px}
+.intake-next-icon{display:grid;place-items:center;width:27px;height:27px;border:1px solid var(--line);border-radius:50%;font-size:10px;color:var(--muted);flex:none}
+.intake-next p{font-size:11px;line-height:1.7;color:var(--muted)}
+.intake-next b{color:var(--ink);font-weight:500}
+@media(max-width:640px){.intake-links{gap:10px;flex-wrap:wrap}.intake-next{padding-top:13px}}

@@ -7,9 +7,9 @@
     for(let attempt=0;;attempt++){
       try{
         const r=await fetch(url(path),opts);
-        if(attempt>=2||![502,503,504].includes(r.status))return r;
+        if(attempt>=2||![429,502,503,504].includes(r.status))return r;
       }catch(e){if(opts.signal?.aborted||attempt>=2)throw e;}
-      await delay(500*(attempt+1));
+      await delay(1500*(attempt+1));
     }
   }
   async function send(input,options={}){
@@ -31,7 +31,7 @@
         done++;
         if(op==='edit'){
           const label=document.querySelector('#edit-status');
-          if(label)label.textContent='正在上传参考图和原图 '+Math.round(done/count*100)+'%';
+          if(label)label.textContent='正在上传改图素材 '+Math.round(done/count*100)+'%';
         }
       }
     };
@@ -41,7 +41,7 @@
       if(r.status!==202&& !r.ok)return r;
       const data=await r.json();
       if(data.finished)return new Response(JSON.stringify(data.data),{status:r.status,headers:{'content-type':'application/json'}});
-      await delay(1200);
+      await delay(2500);
     }
   }
   window.MaterialShare={base,url,fetch:send,home:()=>location.origin+base+'/'};

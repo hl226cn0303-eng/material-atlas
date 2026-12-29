@@ -11,6 +11,9 @@ import {editStore} from './lib/image-edits.mjs';
 import {createImageProvider,imageProviderStatus,credentialStore,imageEndpointStore,defaultImageModel,imageModels,isImageModel} from './lib/image-provider.mjs';
 import {materialCatalog} from './lib/material-catalog.mjs';
 import {materialQuotes} from './lib/material-quotes.mjs';
+import {modelProjectStore} from './lib/model-projects.mjs';
+import {sketchupScript} from './lib/sketchup-generator.mjs';
+import {sketchupBridgeStore} from './lib/sketchup-bridge.mjs';
 import sharp from 'sharp';
 import {MATERIALS,STYLES,SCENES,normalizePin,normalizeSource,normalizeReference,pinImageUrl,parsePin,validDataImage,pinterestUrl,rankCase} from './lib/core.mjs';
 import {inspectImage,embedImage,modelState} from './lib/vision.mjs';
@@ -28,6 +31,8 @@ const DATA=path.resolve(ROOT,process.argv.find(x=>x.startsWith('--data='))?.slic
 await fs.mkdir(path.join(DATA,'images'),{recursive:true});await fs.mkdir(path.join(DATA,'boards'),{recursive:true});
 const products=await materialCatalog(DATA);
 const quotes=materialQuotes();
+const modelProjects=modelProjectStore(DATA);
+const sketchupBridge=sketchupBridgeStore(DATA);
 const manualImageAuth=process.argv.includes('--image-auth=manual');
 const imageCredentialStore=credentialStore(DATA);
 const gptEndpointStore=imageEndpointStore(DATA);
@@ -94,7 +99,12 @@ function safeBoard(body){
   for(let i=0;i<regions.length;i++){const cost=globalThis.MaterialCost.safeCost(body.regions[i]?.cost);if(cost?.selected&&cost.selected.materialId!==regions[i].materialId)throw new Error('已选产品与区域材料类别不符，请重新选材。');if(cost)regions[i].cost=cost;}
   const savedIds=[...new Set((Array.isArray(body.savedIds)?body.savedIds:[]).filter(x=>typeof x==='string'&&cases.some(c=>c.id===x)))].slice(0,100);
   const caseLinks=Object.fromEntries(regions.map(r=>[r.id,(Array.isArray(body.caseLinks?.[r.id])?body.caseLinks[r.id]:[]).filter(id=>savedIds.includes(id)).slice(0,100)]));
-  return {...(Object.hasOwn(body,'activeId')?{activeId:regions.some(r=>r.id===body.activeId)?body.activeId:null}:{}),title:text(body.title,120)||'未命名材料看板',brief:text(body.brief,1000),image,scene:SCENES.some(x=>x.id===body.scene)?body.scene:'living',style:STYLES.some(x=>x.id===body.style)?body.style:'warm',regions,savedIds,caseLinks,theme:['paper','dark','gallery'].includes(body.theme)?body.theme:'paper'};
+  const rawDecision=body.decision&&typeof body.decision==='object'?body.decision:{};
+  const rawOptions=Array.isArray(rawDecision.options)?rawDecision.options:[];
+  const decisionOption=index=>({name:text(rawOptions[index]?.name,120),reason:text(rawOptions[index]?.reason,600),tradeoffs:text(rawOptions[index]?.tradeoffs,500)});
+  const safeCount=value=>Number.isFinite(Number(value))?Math.max(0,Math.min(99,Math.round(Number(value)))):null;
+  const decision={problem:text(rawDecision.problem,800),constraints:text(rawDecision.constraints,800),options:[decisionOption(0),decisionOption(1)],selected:['a','b','hold'].includes(rawDecision.selected)?rawDecision.selected:'',reason:text(rawDecision.reason,1000),pending:text(rawDecision.pending,800),owner:text(rawDecision.owner,80),outcome:text(rawDecision.outcome,800),rounds:safeCount(rawDecision.rounds),revisions:safeCount(rawDecision.revisions),adoption:['not-shared','shared','adopted','revised'].includes(rawDecision.adoption)?rawDecision.adoption:'not-shared',updatedAt:text(rawDecision.updatedAt,40)};
+  return {...(Object.hasOwn(body,'activeId')?{activeId:regions.some(r=>r.id===body.activeId)?body.activeId:null}:{}),title:text(body.title,120)||'未命名材料看板',brief:text(body.brief,1000),image,scene:SCENES.some(x=>x.id===body.scene)?body.scene:'living',style:STYLES.some(x=>x.id===body.style)?body.style:'warm',regions,savedIds,caseLinks,decision,theme:['paper','dark','gallery'].includes(body.theme)?body.theme:'paper'};
 }
 async function pinterestSearch(q){
   const existing=searchCache.get(q);if(existing&&Date.now()-existing.time<300000)return existing.data;
@@ -110,7 +120,7 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return send(res,403,{error:'请从网站页面发起操作。'});
       if(req.headers['sec-fetch-site']==='cross-site')return send(res,403,{error:'不允许跨站写入。'});
     }
-    if(req.method==='GET'&&p==='/api/health')return send(res,200,{service:'material-atlas',status:'ready',build:'20261214-team',pid:process.pid,portableId:process.argv.find(x=>x.startsWith('--portable-id='))?.slice(14)});
+    if(req.method==='GET'&&p==='/api/health')return send(res,200,{service:'material-atlas',status:'ready',build:'20261214-team',pid:process.pid});
     if(req.method==='GET'&&p==='/api/status')return send(res,200,{model:modelState,segmentation:segmentState,browser:browserState,caseCount:cases.length,addresses:[],port:PORT,extensionPath:path.join(ROOT,'chrome-extension'),directSearch:{baidu:true,googleLensApi:lensApiStatus()},materials:MATERIALS,styles:STYLES,scenes:SCENES,pinterest:'Pinterest 视觉搜图；需要登录或验证时请在原站完成'});
     if(req.method==='POST'&&p==='/api/search/lens-api/configure'){
       if(!isImageOwner(req))return send(res,403,{error:'Google Lens API 密钥只能在运行网站的本机配置。'});
@@ -194,7 +204,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&p==='/api/image-edits')return send(res,200,{items:await imageEdits.list()});
     if(req.method==='POST'&&p==='/api/image-edits')return send(res,201,await imageEdits.create(await json(req,48_000_000)));
-    const editRoute=p.match(/^\/api\/image-edits\/([a-f0-9-]{36})(?:\/(target\.jpg|reference\.jpg|target-marked\.jpg|reference-marked\.jpg|result\.jpg|task\.json|brief\.html|result|generate))?$/);
+    const editRoute=p.match(/^\/api\/image-edits\/([a-f0-9-]{36})(?:\/(target\.jpg|reference\.jpg|annotation\.jpg|previous\.jpg|target-marked\.jpg|reference-marked\.jpg|result\.jpg|task\.json|brief\.html|result|generate))?$/);
     if(editRoute){const [,id,file]=editRoute;
       if(req.method==='GET'&&!file)return send(res,200,await imageEdits.get(id));
       if(req.method==='POST'&&file==='generate'){
@@ -216,10 +226,34 @@ const server=http.createServer(async(req,res)=>{
       if(req.method==='POST'&&file==='result'){const b=await json(req);return send(res,201,await imageEdits.importResult(id,b.image));}
       if(req.method==='GET'&&file&&file!=='result'){
         const bytes=await imageEdits.asset(id,file);
-        res.writeHead(200,{'Content-Type':file.endsWith('.jpg')?'image/jpeg':file.endsWith('.html')?'text/html; charset=utf-8':'application/json; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'",...(file==='result.jpg'&&url.searchParams.has('download')?{'Content-Disposition':'attachment; filename="material-'+id.slice(0,8)+'.jpg"'}:{}),...(file==='brief.html'?{'Content-Disposition':'attachment; filename="material-edit-brief.html"'}:{})});return res.end(bytes);
+        const preview=file.endsWith('.jpg')&&url.searchParams.get('preview')==='1'&&!url.searchParams.has('download');
+        const out=preview?await sharp(bytes).rotate().resize({width:1000,height:1000,fit:'inside',withoutEnlargement:true}).jpeg({quality:70,mozjpeg:true}).toBuffer():bytes;
+        res.writeHead(200,{'Content-Type':file.endsWith('.jpg')?'image/jpeg':file.endsWith('.html')?'text/html; charset=utf-8':'application/json; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'",...(file==='result.jpg'&&url.searchParams.has('download')?{'Content-Disposition':'attachment; filename="material-'+id.slice(0,8)+'.jpg"'}:{}),...(file==='brief.html'?{'Content-Disposition':'attachment; filename="material-edit-brief.html"'}:{})});return res.end(out);
       }
       return send(res,404,{error:'改图操作不存在。'});
     }
+    if(req.method==='GET'&&p==='/api/model-projects')return send(res,200,{items:await modelProjects.list()});
+    if(req.method==='POST'&&p==='/api/model-projects')return send(res,201,await modelProjects.save(await json(req,2_000_000)));
+    if(req.method==='GET'&&p==='/api/sketchup-bridge/status')return send(res,200,await sketchupBridge.status());
+    if(req.method==='GET'&&p==='/api/sketchup-bridge/install.rb'){
+      const plugin=await fs.readFile(path.join(ROOT,'sketchup-bridge','material_atlas_bridge.rb'));
+      res.writeHead(200,{'Content-Type':'application/x-ruby; charset=utf-8','Content-Disposition':'attachment; filename="material_atlas_bridge.rb"','Cache-Control':'no-store'});
+      return res.end(plugin);
+    }
+    const bridgeResultRoute=p.match(/^\/api\/sketchup-bridge\/requests\/([a-f0-9-]{36})$/);
+    if(bridgeResultRoute&&req.method==='GET')return send(res,200,await sketchupBridge.result(bridgeResultRoute[1]));
+    const sketchRoute=p.match(/^\/api\/model-projects\/([a-f0-9-]{36})\/sketchup(?:\.rb)?$/);
+    if(sketchRoute&&req.method==='POST'){const project=await modelProjects.get(sketchRoute[1]);const script=sketchupScript(project);await modelProjects.writeAsset(project.id,'sketchup.rb',script);return send(res,201,{id:project.id,scriptUrl:'/api/model-projects/'+project.id+'/sketchup.rb',message:'SketchUp 建模脚本已生成，请在 SketchUp Ruby Console 中执行。'});}
+    if(sketchRoute&&req.method==='GET'){const project=await modelProjects.get(sketchRoute[1]);const script=sketchupScript(project);res.writeHead(200,{'Content-Type':'application/x-ruby; charset=utf-8','Content-Disposition':'attachment; filename="material-atlas-model.rb"','Cache-Control':'no-store'});return res.end(script);}
+    const sketchBridgeRoute=p.match(/^\/api\/model-projects\/([a-f0-9-]{36})\/sketchup\/bridge$/);
+    if(sketchBridgeRoute&&req.method==='POST'){
+      const bridge=await sketchupBridge.status();
+      if(!bridge.connected)return send(res,200,{connected:false,message:'SketchUp 桥接插件未连接，请先安装并打开材境桥接插件。'});
+      const project=await modelProjects.get(sketchBridgeRoute[1]);
+      const queued=await sketchupBridge.queue({title:project.title,components:project.components});
+      return send(res,202,{connected:true,...queued,statusUrl:'/api/sketchup-bridge/requests/'+queued.requestId});
+    }
+    if(req.method==='GET'&&/^\/api\/model-projects\/[a-f0-9-]{36}$/.test(p)){try{return send(res,200,await modelProjects.get(p.split('/').pop()));}catch{return send(res,404,{error:'建模项目不存在。'});}}
     if(req.method==='POST'&&p==='/api/chrome/open'){const b=await json(req,2000),target=chromeLaunchURL(req,b,PORT);if(b.board){await fs.access(path.join(DATA,'boards',b.board+'.json'));}return send(res,200,await launchChrome(target+(target.includes('?')?'&':'?')+'page=20261204c'));}
     if(req.method==='GET'&&p==='/api/material-products')return send(res,200,{items:products.list()});
     if(req.method==='POST'&&p==='/api/material-quotes/search')return send(res,200,await quotes.search(await json(req,4000)));
@@ -266,7 +300,9 @@ const server=http.createServer(async(req,res)=>{
     if(p.startsWith('/api/'))return send(res,404,{error:'接口不存在。'});
     if(!['GET','HEAD'].includes(req.method))return send(res,405,{error:'不支持的请求。'});
     let file;if(p==='/native.js')file=path.join(ROOT,'chrome-extension','native.js');else if(p==='/')file=path.join(PUBLIC,'studio.html');else if(p==='/classic')file=path.join(PUBLIC,'classic.html');else if(/^\/media\/[a-f0-9-]+\.jpg$/.test(p))file=path.join(DATA,'images',path.basename(p));else if(['/runtime-health.js','/app.js','/styles.css','/studio.js','/studio.css','/pwa.js','/sw.js','/manifest.json','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/apple-touch-icon.png','/favicon.png','/chrome.js','/chrome-ui.js','/cost-engine.js','/cost-ui.js','/quote-ui.js','/edit-ui.js','/edit.css','/cost.css','/chrome-extension.zip','/demo-room.jpg','/search-launch.html','/search-launch.js','/search-launch.css'].includes(p))file=path.join(PUBLIC,p.slice(1));else return send(res,404,{error:'页面不存在。'});
-    const data=await fs.readFile(file);res.writeHead(200,{'Content-Type':MIME[path.extname(file)]||'application/octet-stream','Cache-Control':p.startsWith('/media/')?'private,max-age=3600':'no-cache','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob: https://i.pinimg.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"});res.end(req.method==='HEAD'?undefined:data);
+    let data=await fs.readFile(file);
+    if(p==='/'){data=Buffer.from(data.toString('utf8').replace('/edit.css?v=20261217restore2','/edit.css?v=20261226sketchup1').replace('/edit-ui.js?v=20261217restore2','/edit-ui.js?v=20261226sketchup4'));}
+    res.writeHead(200,{'Content-Type':MIME[path.extname(file)]||'application/octet-stream','Cache-Control':p.startsWith('/media/')?'private,max-age=3600':'no-cache','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob: https://i.pinimg.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"});res.end(req.method==='HEAD'?undefined:data);
   }catch(e){if(!res.headersSent)send(res,400,{error:e.message?.slice(0,240)||'操作未完成，请重试。'});else res.end();}
 });
 server.requestTimeout=120000;server.listen(PORT,HOST,()=>console.log(JSON.stringify({message:'材境已启动',local:'http://localhost:'+PORT,share:[]})));

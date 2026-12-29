@@ -1,5 +1,6 @@
 import {providers,studioURL,providerPage,publicThumbnail,resultState} from './policy.mjs';
 import {installNetworkSniffer,chooseSearchFile,confirmSearchFile} from './upload-page.mjs';
+import {createSearchTab,focusSearchTab} from './tab-navigation.mjs';
 
 const native=globalThis.MaterialNative;
 const runs=new Map(),ownedTabs=new Map();
@@ -41,7 +42,10 @@ async function hydrate(){
 async function execute(p,func,args=[]){
   const tab=await chrome.tabs.get(p.tabId);
   if(!providerPage(p.id,tab.url))throw new Error('搜图标签页已离开对应平台，请重试。');
-  const out=await chrome.scripting.executeScript({target:{tabId:p.tabId},world:native.only(p.id)?'ISOLATED':'MAIN',func,args});
+  // Pinterest and Huaban use page-owned React upload controls. Running their
+  // upload/inspection functions in the page world lets the native File and
+  // input events cross the same realm as the site's listeners.
+  const out=await chrome.scripting.executeScript({target:{tabId:p.tabId},world:'MAIN',func,args});
   return out[0]?.result;
 }
 async function loaded(tabId){
@@ -94,6 +98,7 @@ async function inspect(p){
       if(r.width>0&&r.height>0&&(r.width/r.height>3.8||r.width<50||r.height<50))continue;
       if(n.naturalWidth>0&&n.naturalHeight>0&&(n.naturalWidth<100||n.naturalHeight<80||n.naturalWidth/n.naturalHeight>3.8))continue;
       if(src.startsWith('https:')&&/^shitu-query/i.test(new URL(src).hostname))continue;
+      if(id==='google'&&src.startsWith('https:')&&new URL(src).hostname==='lens.usercontent.google.com'&&new URL(src).pathname==='/image')continue;
 
       const card=n.closest('article,li,[data-test-id="pin"],[class*="card"],[class*="item"],[class*="pin"]')||n.parentElement;
       const anchor=n.closest('a[href]')||card?.querySelector('a[href*="/pin/"],a[href*="/pins/"],a[href]');
@@ -241,7 +246,7 @@ async function command(message,sender){
     const r={id:crypto.randomUUID(),owner:sender.tab.id,origin:new URL(sender.url).origin,image:body.image,query:String(body.query||'').slice(0,180),panes:[]};
     runs.set(r.id,r);
     await Promise.all(selected.map(async provider=>{
-      const tab=await chrome.tabs.create({url:provider.home,active:false,windowId:sender.tab.windowId});
+      const tab=await createSearchTab(chrome,sender,provider.home);
       const p={...provider,tabId:tab.id,state:'opening',message:'正在使用当前 Chrome 打开…',items:[]};
       r.panes.push(p);ownedTabs.set(tab.id,p);
       void open(p,r);
@@ -279,12 +284,8 @@ async function command(message,sender){
   if(message.command!=='action')throw new Error('不支持的操作。');
   if(body.action?.type==='focus'){
     p.human=true;
-    let tab=await chrome.tabs.update(p.tabId,{active:true}).catch(()=>null);
-    if(!tab){
-      tab=await chrome.tabs.create({url:p.lastGoodUrl||p.home,active:true,windowId:sender.tab.windowId});
-      ownedTabs.delete(p.tabId);p.tabId=tab.id;ownedTabs.set(tab.id,p);
-    }
-    await chrome.windows.update(tab.windowId,{focused:true}).catch(()=>{});
+    const tab=await focusSearchTab(chrome,sender,p.tabId,p.lastGoodUrl||p.home);
+    ownedTabs.delete(p.tabId);p.tabId=tab.id;ownedTabs.set(tab.id,p);
     void persist();
     return publicPane(p);
   }
@@ -296,7 +297,7 @@ async function command(message,sender){
       const tab=await chrome.tabs.get(p.tabId).catch(()=>null);
       if(!tab||!providerPage(p.id,tab.url)){
         if(tab)await chrome.tabs.update(p.tabId,{url:p.home});
-        else{const t=await chrome.tabs.create({url:p.home,active:false,windowId:sender.tab.windowId});ownedTabs.delete(p.tabId);p.tabId=t.id;ownedTabs.set(t.id,p);}
+        else{const t=await createSearchTab(chrome,sender,p.home);ownedTabs.delete(p.tabId);p.tabId=t.id;ownedTabs.set(t.id,p);}
         await loaded(p.tabId);
       }
       if(a.type==='resume'){await inspect(p);if(p.state==='ready')return publicPane(p);}
@@ -316,7 +317,7 @@ async function command(message,sender){
       const url={baidu:'https://image.baidu.com/search/index?tn=baiduimage&word='+q,google:'https://www.google.com/search?udm=2&q='+q}[p.id];
       const tab=await chrome.tabs.get(p.tabId).catch(()=>null);
       if(tab)await chrome.tabs.update(p.tabId,{url});
-      else{const t=await chrome.tabs.create({url,active:false,windowId:sender.tab.windowId});ownedTabs.delete(p.tabId);p.tabId=t.id;ownedTabs.set(t.id,p);}
+      else{const t=await createSearchTab(chrome,sender,url);ownedTabs.delete(p.tabId);p.tabId=t.id;ownedTabs.set(t.id,p);}
       await loaded(p.tabId);await inspect(p);
     }else{
       throw new Error('连接器 2.0 已切换为免调试直出模式，请直接点击“打开原网页”或浏览下方画廊。');

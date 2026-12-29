@@ -130,7 +130,7 @@ test('persistent progress failure marks only waiting providers and stops retryin
  const h=harness({mode:'service',request:async()=>{throw new Error('connection lost');}});
  h.S.run='service-run';h.S.transport='service';
  h.S.panes=[{id:'huaban',name:'花瓣',state:'opening'},{id:'baidu',name:'百度',state:'ready'}];
- await h.poll(0);await h.scheduled.shift()();await h.scheduled.shift()();
+ await h.poll(0);for(let i=0;i<5;i++)await h.scheduled.shift()();
  assert.deepEqual(h.S.panes.map(p=>p.state),['error','ready']);
  assert.equal(h.scheduled.length,0);assert.equal(h.$('#stop-search').hidden,true);
 });

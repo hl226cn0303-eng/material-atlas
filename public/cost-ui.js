@@ -81,7 +81,7 @@
   function downloadCSV(){
     const sample={name:'请替换为实际产品名称',materialId:'wood',tier:'standard',unit:'m2',sourceType:'supplier'};
     const text='\uFEFF'+csvFields.join(',')+'\r\n'+csvFields.map(k=>sample[k]||'').join(',')+'\r\n';
-    const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));download(url,'材境-材料报价导入模板.csv');setTimeout(()=>URL.revokeObjectURL(url),15000);
+    const url=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));download(url,'魔镜-材料报价导入模板.csv');setTimeout(()=>URL.revokeObjectURL(url),15000);
   }
   async function previewCSV(file){
     importRows=[];$('#csv-submit').disabled=true;$('#csv-preview').replaceChildren();$('#csv-status').textContent='';

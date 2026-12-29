@@ -52,6 +52,8 @@ export function installNetworkSniffer(id){
 }
 
 export async function chooseSearchFile(id,image){
+  // Playwright passes one serialized argument; extension scripts pass two.
+  if(id&&typeof id==='object')({id,image}=id);
   // ZCOOL's search input is separate from its publish/upload pages. Never use a generic input.
   if(id==='zcool'){
     const visible=n=>!!n&&n.getBoundingClientRect().width>0&&n.getBoundingClientRect().height>0;
@@ -114,7 +116,12 @@ export async function chooseSearchFile(id,image){
           const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
           return hit&&(n===hit||n.contains(hit));
         })||candidates[0];
-        if(opener){opener.click();entryClicked=true;}
+        if(opener){
+          // React upload controls can be covered by a non-modal guide layer.
+          // Dispatching the click on the control itself keeps the search flow
+          // usable while avoiding any publish/create controls.
+          opener.click();entryClicked=true;
+        }
       }
       await wait(400);
     }

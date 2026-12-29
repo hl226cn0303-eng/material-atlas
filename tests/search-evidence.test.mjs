@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {imageResultLocation} from '../lib/search-evidence.mjs';
+import {imageResultLocation,isSearchQueryPreview} from '../lib/search-evidence.mjs';
+
+test('uploaded Google and Baidu query previews are excluded while actual result thumbnails survive',()=>{
+  assert.equal(isSearchQueryPreview('google','https://lens.usercontent.google.com/image?example=preview'),true);
+  assert.equal(isSearchQueryPreview('baidu','https://shitu-query-bj.bj.bcebos.com/query.jpg'),true);
+  for(const src of ['data:image/jpeg;base64,aW1hZ2U=','https://encrypted-tbn0.gstatic.com/images?q=sample','https://lens.usercontent.google.com.evil.test/image'])assert.equal(isSearchQueryPreview('google',src),false);
+});
 
 test('homepages and verification pages cannot be treated as image-search results',()=>{
   for(const [id,url] of [['huaban','https://huaban.com/'],['huaban','https://huaban.com/search?q=sofa'],['pinterest','https://au.pinterest.com/'],['google','https://www.google.com/sorry/index'],['baidu','https://image.baidu.com/']])assert.equal(imageResultLocation(id,url),false,url);

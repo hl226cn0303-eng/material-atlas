@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!server.mjs
+!chrome-extension
+!chrome-extension/native.js
+!lib
+!lib/**
+!public
+!public/**
+!scripts
+!scripts/**
+**/*.pem
+**/.env*
+**/*.log

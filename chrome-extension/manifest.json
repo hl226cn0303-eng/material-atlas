@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "材境 · Chrome 搜图连接器",
   "description": "用本次选区图片在当前浏览器搜索 Pinterest 镜头、花瓣相似图片、百度识图和 Google Lens。",
-  "version": "2.2.0",
+  "version": "2.2.3",
   "minimum_chrome_version": "118",
   "permissions": [
     "tabs",
