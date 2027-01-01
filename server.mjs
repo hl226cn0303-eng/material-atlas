@@ -122,6 +122,43 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&p==='/api/health')return send(res,200,{service:'material-atlas',status:'ready',build:'20261214-team',pid:process.pid});
     if(req.method==='GET'&&p==='/api/status')return send(res,200,{model:modelState,segmentation:segmentState,browser:browserState,caseCount:cases.length,addresses:[],port:PORT,extensionPath:path.join(ROOT,'chrome-extension'),directSearch:{baidu:true,googleLensApi:lensApiStatus()},materials:MATERIALS,styles:STYLES,scenes:SCENES,pinterest:'Pinterest 视觉搜图；需要登录或验证时请在原站完成'});
+    if(req.method==='GET'&&p==='/api/openapi'){
+      const guestHeader={name:'x-personal-image-key',in:'header',schema:{type:'string'},description:'访客出图时的个人 API Key（不落盘）'};
+      const spec={
+        openapi:'3.0.3',
+        info:{title:'Material Atlas（魔镜）API',version:'20261228-team',description:'供 iOS/网页客户端复用的接口清单；浏览器端写入请求需携带同源 Origin。'},
+        paths:{
+          '/api/health':{get:{summary:'健康检查',responses:{200:{description:'服务状态'}}}},
+          '/api/status':{get:{summary:'模型与平台状态（材料/风格/空间枚举也在此返回）',responses:{200:{description:'状态'}}}},
+          '/api/search/runs':{post:{summary:'提交图片发起四站搜图（202 异步，返回 run.id）',requestBody:{content:{'application/json':{schema:{type:'object',properties:{image:{type:'string'},query:{type:'string'},providers:{type:'array',items:{type:'string'}}}}}}},responses:{202:{description:'已创建搜图任务'}}}},
+          '/api/search/runs/{id}':{get:{summary:'轮询搜图结果',responses:{200:{description:'结果'},404:{description:'任务过期'}}},delete:{summary:'结束搜图任务',responses:{200:{description:'已关闭'}}}},
+          '/api/analyze':{post:{summary:'本机视觉模型识别材料（202 异步）',responses:{202:{description:'任务'}}}},
+          '/api/jobs/{id}':{get:{summary:'轮询异步任务（识别/分割）',responses:{200:{description:'任务状态'}}}},
+          '/api/cases':{get:{summary:'团队案例库列表',responses:{200:{description:'案例'}}},post:{summary:'收集案例（Pin 链接或图片）',responses:{201:{description:'新案例'}}}},
+          '/api/cases/search':{post:{summary:'按图片/关键词/材料检索案例',responses:{200:{description:'排序结果'}}}},
+          '/api/boards':{get:{summary:'团队看板列表',responses:{200:{description:'看板摘要'}}},post:{summary:'保存看板；携带 updatedAt 基线做乐观锁，冲突返回 409',parameters:[{name:'If-Match',in:'header',schema:{type:'string'},description:'可选：上次读到的看板 updatedAt'}],responses:{201:{description:'已保存'},409:{description:'版本冲突，返回服务器当前 updatedAt'}}}},
+          '/api/boards/{id}':{get:{summary:'读取看板全量数据',responses:{200:{description:'看板'},404:{description:'不存在'}}}},
+          '/api/image-edits':{get:{summary:'改图任务列表',responses:{200:{description:'任务'}}},post:{summary:'创建改图任务（含标注图）',responses:{201:{description:'任务'}}}},
+          '/api/image-edits/{id}/generate':{post:{summary:'发起出图；访客需携带 x-personal-image-key',parameters:[guestHeader],responses:{200:{description:'同步出图'},202:{description:'后台出图'}}}},
+          '/api/image-edits/{id}/task.json':{get:{summary:'读取改图任务详情',responses:{200:{description:'任务'}}}},
+          '/api/material-products':{get:{summary:'材料价格库列表',responses:{200:{description:'产品'}}},post:{summary:'新增/更新产品',responses:{201:{description:'产品'}}}},
+          '/api/material-quotes/search':{post:{summary:'在线询价搜索',responses:{200:{description:'报价'}}}},
+          '/api/cost/estimate':{post:{summary:'按产品与实测数据估算造价区间',requestBody:{content:{'application/json':{schema:{type:'object',properties:{productId:{type:'string'},cost:{type:'object'}}}}}},responses:{200:{description:'估算区间与提醒'},400:{description:'参数无效'}}}},
+          '/api/model-projects':{get:{summary:'建模项目列表',responses:{200:{description:'项目'}}},post:{summary:'保存建模项目',responses:{201:{description:'项目'}}}}
+        }
+      };
+      return send(res,200,spec);
+    }
+    if(req.method==='POST'&&p==='/api/cost/estimate'){
+      const b=await json(req,16_000);
+      if(!b||typeof b!=='object')throw new Error('参数无效。');
+      const cost=globalThis.MaterialCost.safeCost(b.cost);
+      let product=null;
+      if(b.productId){product=products.list().find(x=>x.id===b.productId);if(!product)throw new Error('找不到该产品，请刷新价格库后重试。');}
+      else if(b.product&&typeof b.product==='object')product=globalThis.MaterialCost.safeProduct(b.product);
+      else throw new Error('请提供 productId 或完整产品信息 product。');
+      return send(res,200,{estimate:globalThis.MaterialCost.estimate(product,cost||{}),price:globalThis.MaterialCost.price(product)});
+    }
     if(req.method==='POST'&&p==='/api/search/lens-api/configure'){
       if(!isImageOwner(req))return send(res,403,{error:'Google Lens API 密钥只能在运行网站的本机配置。'});
       return send(res,200,configureLensApi(await json(req,4000)));
@@ -295,7 +332,19 @@ const server=http.createServer(async(req,res)=>{
       const query=text(b.query,180);const materialId=MATERIALS.some(m=>m.id===b.materialId)?b.materialId:null;const results=cases.map(c=>({...publicCase(c),ranking:rankCase(c,{embedding,color:info?.color,materialId,query})})).sort((a,b)=>(b.ranking.score??-1)-(a.ranking.score??-1));return send(res,200,{items:results.slice(0,60),visualAvailable:!!embedding,method:embedding?'CLIP 图像特征＋平均色＋人工材料标签＋文字':'平均色＋人工材料标签＋文字；未使用视觉向量'});
     }
     if(req.method==='GET'&&p==='/api/boards'){const names=await fs.readdir(path.join(DATA,'boards'));const items=[];for(const name of names.filter(x=>/^[a-f0-9-]+\.json$/.test(x))){try{const b=JSON.parse(await fs.readFile(path.join(DATA,'boards',name),'utf8'));items.push({id:b.id,title:b.title,updatedAt:b.updatedAt,regionCount:b.regions.length,caseCount:b.savedIds.length});}catch{}}return send(res,200,{items:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,100)});}
-    if(req.method==='POST'&&p==='/api/boards'){const b=await json(req);const board=safeBoard(b);const id=typeof b.id==='string'&&/^[a-f0-9-]{36}$/.test(b.id)?b.id:randomUUID();const saved={...board,id,updatedAt:new Date().toISOString()};const dest=path.join(DATA,'boards',id+'.json');const tmp=dest+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(saved));await fs.rename(tmp,dest);return send(res,201,{id,url:'/?board='+id,updatedAt:saved.updatedAt});}
+    if(req.method==='POST'&&p==='/api/boards'){
+      const b=await json(req);
+      const id=typeof b.id==='string'&&/^[a-f0-9-]{36}$/.test(b.id)?b.id:randomUUID();
+      const dest=path.join(DATA,'boards',id+'.json');
+      let current=null;try{current=JSON.parse(await fs.readFile(dest,'utf8'));}catch{}
+      const base=(typeof req.headers['if-match']==='string'?req.headers['if-match']:b.updatedAt)?.trim();
+      if(base&&current&&current.updatedAt!==base)return send(res,409,{error:'看板已被其他设备更新，请先加载最新版本再保存。',conflict:{updatedAt:current.updatedAt,title:current.title,url:'/?board='+id}});
+      if(base&&!current)return send(res,409,{error:'要更新的看板已不存在，可能被删除。'});
+      const board=safeBoard(b);
+      const saved={...board,id,updatedAt:new Date().toISOString()};
+      const tmp=dest+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(saved));await fs.rename(tmp,dest);
+      return send(res,201,{id,url:'/?board='+id,updatedAt:saved.updatedAt});
+    }
     if(req.method==='GET'&&/^\/api\/boards\/[a-f0-9-]{36}$/.test(p)){try{return send(res,200,JSON.parse(await fs.readFile(path.join(DATA,'boards',p.split('/').pop()+'.json'),'utf8')));}catch{return send(res,404,{error:'看板不存在。'});}}
     if(p.startsWith('/api/'))return send(res,404,{error:'接口不存在。'});
     if(!['GET','HEAD'].includes(req.method))return send(res,405,{error:'不支持的请求。'});

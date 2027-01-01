@@ -12,7 +12,10 @@
   const qwenModel='qwen-image-3.0-pro';
   const hyModel='hy-image-v3.5';
   const selectedModel=()=>$('#edit-model').value;
-  const guestCredentials=new Map();
+  const GUEST_KEY_STORE='material-atlas-guest-credentials';
+  const loadGuestCredentials=()=>{try{const raw=JSON.parse(localStorage.getItem(GUEST_KEY_STORE)||'{}');return new Map(Object.entries(raw).map(([model,value])=>[model,value&&typeof value.key==='string'?value:null]).filter(([_,v])=>v));}catch{return new Map();}};
+  const saveGuestCredentials=map=>{try{localStorage.setItem(GUEST_KEY_STORE,JSON.stringify(Object.fromEntries(map)));}catch{/* 隐私模式等场景下无法持久化，静默降级为仅本次生效 */}};
+  const guestCredentials=loadGuestCredentials();
   const guestCredential=model=>guestCredentials.get(model);
   const servicePath=model=>'/api/image-edits/status?model='+encodeURIComponent(model);
   const request=async(url,body,timeout=60000,extraHeaders={})=>{
@@ -471,7 +474,7 @@
           :model===qwenModel
           ?'使用北京地域 API Key，并填写同一业务空间的 ID。配置在本次会话内有效。'
           :canRemember?'选择记住后，重启服务会自动加载本机配置。'
-          :'个人配置只在当前页面有效，刷新后请重新填写。';
+          :'个人 Key 只保存在本机浏览器中，下次打开页面自动使用；点“清除配置”即可删除。';
         $('#edit-service-state').textContent=guest?.key?provider.label+' 个人 API Key 已配置。':service.message;
       }catch{
         if(revision===serviceRevision)$('#edit-service-state').textContent='暂未能连接改图服务，请确认网站仍在运行。';
@@ -494,6 +497,7 @@
       try{
         if(service.personalKeyRequired){
           guestCredentials.set(model,{key:credential,workspace});
+          saveGuestCredentials(guestCredentials);
         }else{
           await request('/api/image-edits/configure',{model,workspace,credential,remember:$('#edit-remember-credential').checked});
         }
@@ -525,6 +529,7 @@
       try{
         if(serviceState.personalKeyRequired){
           guestCredentials.delete(model);
+          saveGuestCredentials(guestCredentials);
         }else await request('/api/image-edits/configure',{model,clear:true});
         await refreshService();
       }catch(error){$('#edit-connect-status').textContent=error.message;}
