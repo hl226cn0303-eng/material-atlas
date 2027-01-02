@@ -25,11 +25,21 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug build CODE_SIGNING_ALLOWED=NO | tail -40
 
+      - name: Package unsigned IPA (for Sideloadly / AltStore / TrollStore)
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -type d -name "MagicMirror.app" -path "*Debug-iphonesimulator*" | head -1)
+          echo "App at: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry MagicMirror-unsigned.ipa Payload
+          ls -lh MagicMirror-unsigned.ipa
+
       - name: Upload app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MagicMirror-Debug-unsigned
+          name: MagicMirror-debug
           path: |
+            ios/MagicMirror-unsigned.ipa
             ~/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug-iphonesimulator/MagicMirror.app
           if-no-files-found: warn
           retention-days: 7
