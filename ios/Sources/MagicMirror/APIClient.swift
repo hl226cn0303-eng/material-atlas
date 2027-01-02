@@ -119,7 +119,8 @@ final class APIClient: ObservableObject {
 
     func boards() async throws -> [BoardSummary] {
         struct Response: Decodable { let items: [BoardSummary] }
-        return try await get("api/boards").items
+        let response: Response = try await get("api/boards")
+        return response.items
     }
 
     func board(id: String) async throws -> BoardDetail { try await get("api/boards/\(id)") }
