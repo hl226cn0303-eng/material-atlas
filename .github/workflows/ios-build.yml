@@ -21,9 +21,11 @@ jobs:
       - name: Build for iOS Simulator
         run: |
           cd ios
+          set -o pipefail
           xcodebuild -project MagicMirror.xcodeproj -scheme MagicMirror \
             -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug build CODE_SIGNING_ALLOWED=NO | tail -40
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/build.log | tail -5
+          grep -E " error: " /tmp/build.log | head -12 | sed -E 's/^/::error::/' || true
 
       - name: Package unsigned IPA (for Sideloadly / AltStore / TrollStore)
         run: |
