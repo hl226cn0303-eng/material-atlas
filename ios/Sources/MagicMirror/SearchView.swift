@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 
 /// 参考搜图：选照片 → 压缩 → 提交四站搜图 → 轮询展示各平台结果。
+/// 结果图统一走服务端代理路由（/api/search/runs/{run}/{pane}/image/{N}.jpg），不受平台防盗链影响。
 struct SearchView: View {
     @State private var selectedItem: PhotosPickerItem?
     @State private var query = ""
@@ -9,6 +10,9 @@ struct SearchView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var pollTask: Task<Void, Never>?
+
+    /// pane 的终态集合：进入这些状态后不再等待该分区
+    private static let terminalStates: Set<String> = ["ready", "keyword", "blocked", "login_required", "error"]
 
     var body: some View {
         NavigationStack {
@@ -37,20 +41,32 @@ struct SearchView: View {
                                 HStack {
                                     Text(pane.name ?? pane.id).font(.headline)
                                     Spacer()
-                                    if pane.imageSubmitted == true {
-                                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    if Self.terminalStates.contains(pane.state ?? "") {
+                                        Image(systemName: pane.state == "ready" || pane.state == "keyword" ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                                            .foregroundStyle(pane.state == "ready" || pane.state == "keyword" ? .green : .orange)
+                                    } else {
+                                        ProgressView().controlSize(.small)
                                     }
                                 }
                                 Text(pane.message ?? pane.state ?? "")
                                     .font(.caption).foregroundStyle(.secondary)
-                                ForEach(Array((pane.items ?? []).prefix(6).enumerated()), id: \.offset) { index, item in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        AsyncImage(url: paneImageURL(pane, index: index)) { phase in
-                                            phase.image?.resizable().scaledToFill()
+                                if let link = pane.externalLink, !link.isEmpty,
+                                   pane.state == "blocked" || pane.state == "login_required" {
+                                    Link("到原站继续（复制链接到浏览器打开）", destination: URL(string: link) ?? URL(string: "https://example.com")!)
+                                        .font(.caption)
+                                }
+                                if pane.items?.isEmpty == false {
+                                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                                        ForEach(Array((pane.items ?? []).prefix(8).enumerated()), id: \.offset) { index, item in
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                AsyncImage(url: APIClient.shared.paneImageURL(runID: run.id, paneID: pane.id, index: index)) { phase in
+                                                    phase.image?.resizable().scaledToFill()
+                                                }
+                                                .frame(height: 120)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                                Text(item.title ?? "").font(.caption2).lineLimit(2)
+                                            }
                                         }
-                                        .frame(height: 140)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                        Text(item.title ?? "").font(.caption).lineLimit(2)
                                     }
                                 }
                             }
@@ -65,13 +81,8 @@ struct SearchView: View {
                 .padding()
             }
             .navigationTitle("参考搜图")
+            .onDisappear { pollTask?.cancel() }
         }
-    }
-
-    private func paneImageURL(_ pane: SearchRun.Pane, index: Int) -> URL? {
-        guard let base = APIClient.shared.baseURL.absoluteString.removingSuffix("/"),
-              let path = pane.items?[safe: index]?.image else { return nil }
-        return URL(string: base + path)
     }
 
     private func startSearch() {
@@ -94,28 +105,32 @@ struct SearchView: View {
         }
     }
 
+    /// 轮询条件：所有分区进入终态，或 run.state == settled，或 150 秒超时。
     private func poll(id: String) async {
-        while !Task.isCancelled {
+        let deadline = Date().addingTimeInterval(150)
+        while !Task.isCancelled && Date() < deadline {
             try? await Task.sleep(for: .seconds(2))
             do {
                 let latest = try await APIClient.shared.pollSearchRun(id: id)
                 if Task.isCancelled { return }
                 run = latest
-                let states = (latest.panes ?? []).map(\.state ?? "")
-                if states.allSatisfy({ ["complete", "blocked", "error", "handoff"].contains($0) }) {
-                    message = "搜图完成；需要登录或验证的平台请在原站继续。"
+                let panes = latest.panes ?? []
+                let allTerminal = !panes.isEmpty && panes.allSatisfy { Self.terminalStates.contains($0.state ?? "") }
+                if allTerminal || latest.state == "settled" {
+                    let blocked = panes.filter { ["blocked", "login_required", "error"].contains($0.state ?? "") }
+                    message = blocked.isEmpty
+                        ? "搜图完成。"
+                        : "搜图结束；\(blocked.map { $0.name ?? $0.id }.joined(separator: "、"))需要登录或验证，请在原站继续。"
                     return
                 }
             } catch {
+                if Task.isCancelled { return }
                 message = error.localizedDescription
                 return
             }
         }
+        if !Task.isCancelled { message = "等待超时，部分平台仍在处理；可在网页端查看完整结果。" }
     }
-}
-
-extension Collection {
-    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
 extension String {

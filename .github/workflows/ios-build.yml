@@ -1,0 +1,35 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios-build.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen and generate project
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+
+      - name: Build for iOS Simulator
+        run: |
+          cd ios
+          xcodebuild -project MagicMirror.xcodeproj -scheme MagicMirror \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO | tail -40
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagicMirror-Debug-unsigned
+          path: |
+            ~/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug-iphonesimulator/MagicMirror.app
+          if-no-files-found: warn
+          retention-days: 7

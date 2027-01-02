@@ -41,8 +41,8 @@ final class APIClient: ObservableObject {
     }
     @Published var personalImageKey: String = "" {
         didSet {
-            if personalImageKey.isEmpty { keychain["personal.image.key"] = nil }
-            else { keychain["personal.image.key"] = personalImageKey }
+            if personalImageKey.isEmpty { Keychain["personal.image.key"] = nil }
+            else { Keychain["personal.image.key"] = personalImageKey }
         }
     }
 
@@ -50,7 +50,7 @@ final class APIClient: ObservableObject {
 
     init() {
         let stored = UserDefaults.standard.string(forKey: "server.baseURL") ?? ""
-        baseURL = URL(string: stored) ?? URL(string: "http://192.168.1.100:4177")!
+        baseURL = URL(string: stored) ?? URL(string: "http://192.168.1.100:4277")!
         personalImageKey = Keychain["personal.image.key"] ?? ""
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
@@ -89,7 +89,7 @@ final class APIClient: ObservableObject {
     }
 
     private func apiError(_ data: Data) -> APIError {
-        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "请求失败，请确认已连接办公室网络。"
+        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "请求失败，请确认手机与电脑在同一网络。"
         return APIError(message: message)
     }
 
@@ -111,6 +111,12 @@ final class APIClient: ObservableObject {
 
     func pollSearchRun(id: String) async throws -> SearchRun { try await get("api/search/runs/\(id)") }
 
+    /// 搜图结果图统一走服务端代理：GET /api/search/runs/{runId}/{paneId}/image/{index}.jpg
+    /// 服务端会抓取平台图片并转成 jpeg（含 data: URI 场景），避免平台防盗链导致 iOS 直接加载失败。
+    func paneImageURL(runID: String, paneID: String, index: Int) -> URL? {
+        url("api/search/runs/\(runID)/\(paneID)/image/\(index).jpg")
+    }
+
     func boards() async throws -> [BoardSummary] {
         struct Response: Decodable { let items: [BoardSummary] }
         return try await get("api/boards").items
@@ -118,23 +124,33 @@ final class APIClient: ObservableObject {
 
     func board(id: String) async throws -> BoardDetail { try await get("api/boards/\(id)") }
 
-    /// 创建改图任务并同步发起出图（访客模式下自动携带个人 Key）。
-    func createEditAndGenerate(target: Data, reference: Data?, annotation: Data?, brief: String) async throws -> EditTask {
-        func dataURL(_ data: Data?) -> String? {
-            guard let data else { return nil }
-            return "data:image/jpeg;base64," + data.base64EncodedString()
+    /// 创建改图任务（reference 与 target 服务端均要求必填）。
+    func createEditTask(target: Data, reference: Data, annotation: Data?, brief: String) async throws -> EditTask {
+        func dataURL(_ data: Data) -> String {
+            "data:image/jpeg;base64," + data.base64EncodedString()
         }
         let body = EditTaskRequest(
             title: "iOS 改图任务",
             request: brief,
             preserve: "保留原图视角、空间结构与未被要求修改的部分。",
-            target: dataURL(target)!,
+            target: dataURL(target),
             reference: dataURL(reference),
-            annotation: dataURL(annotation)
+            annotation: annotation.map(dataURL)
         )
-        let task: EditTask = try await post("api/image-edits", body: body)
-        return try await post("api/image-edits/\(task.id)/generate", body: ["background": false], personalKey: true)
+        return try await post("api/image-edits", body: body)
+    }
+
+    /// 发起后台出图（background:true 立即返回 202）；随后用 editTask(id:) 轮询 resultUrl。
+    @discardableResult
+    func startEditGeneration(id: String) async throws -> EditTask {
+        try await post("api/image-edits/\(id)/generate", body: EditGenerateRequest(background: true), personalKey: true)
     }
 
     func editTask(id: String) async throws -> EditTask { try await get("api/image-edits/\(id)/task.json") }
+
+    /// 改图结果图（相对路径 /api/image-edits/{id}/result.jpg）
+    func editAssetURL(_ relativePath: String) -> URL? {
+        guard relativePath.hasPrefix("/") else { return nil }
+        return URL(string: baseURL.absoluteString.removingSuffix("/") + relativePath)
+    }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UIKit
 
 /// 从 PhotosPickerItem 读取并压缩为 JPEG；最长边不超过 maxSide，保证小于服务端 8MB 限制。
 enum ImageCompressor {

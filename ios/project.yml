@@ -10,12 +10,21 @@ targets:
     platform: iOS
     sources:
       - Sources/MagicMirror
+    info:
+      path: Sources/MagicMirror/Info.plist
+      properties:
+        CFBundleDisplayName: 魔镜
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSPhotoLibraryUsageDescription: 选择照片用于参考搜图与参考改图。
+        # 真机连局域网 HTTP 服务器需要 ATS 例外；上架外网 HTTPS 版前应移除
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_CFBundleDisplayName: 魔镜
         MARKETING_VERSION: 1.0.0
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: 5.9
