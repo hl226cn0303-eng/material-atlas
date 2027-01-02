@@ -1,0 +1,11 @@
+services:
+  material-atlas:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4180:4180"
+    volumes:
+      - material-data:/app/data
+    shm_size: "1gb"
+volumes:
+  material-data:
