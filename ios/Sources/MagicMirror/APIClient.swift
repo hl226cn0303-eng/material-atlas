@@ -18,14 +18,15 @@ enum Keychain {
             return String(data: data, encoding: .utf8)
         }
         set {
-            let account = [kSecClass as String: kSecClassGenericPassword,
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                            kSecAttrService as String: service,
-                           kSecAttrAccount as String: key] as CFDictionary
-            SecItemDelete(account)
+                           kSecAttrAccount as String: key] as CFDictionary)
             guard let value = newValue, let data = value.data(using: .utf8) else { return }
-            var add = account as [String: Any]
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                      kSecAttrService as String: service,
+                                      kSecAttrAccount as String: key,
+                                      kSecValueData as String: data,
+                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
             SecItemAdd(add as CFDictionary, nil)
         }
     }
