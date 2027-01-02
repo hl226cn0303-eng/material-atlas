@@ -48,3 +48,5 @@ ios/
 - 看板为只读浏览；写回需接入 `updatedAt` 乐观锁（服务端已支持 409 冲突），属下一版本
 - 出图依赖服务端已配置的模型（gpt-image-2 / HY Image / Qwen），个人 Key 只存 iOS Keychain
 - 真机调试时 App 按传输安全默认禁 HTTP，需要 `NSAppTransportSecurity` 例外（局域网 HTTP 调试用）；见 project.yml 中的 ATS 配置
+
+> CI 状态：iOS Build 每次推送 ios/** 自动编译并产出未签名 IPA（Actions 产物页下载）。
