@@ -18,6 +18,10 @@ import {segmentImage,segmentState} from './lib/segmentation.mjs';
 import {createRun,getRun,queryImage,refreshRun,closeRun,retryPane,frame,action,imageBytes,browserState,connectProvider} from './lib/search-browser.mjs';
 import {searchBaiduDirect,lensApiStatus,configureLensApi} from './lib/search-direct.mjs';
 import {searchBaiduWithFallback} from './lib/baidu-search.mjs';
+import {createSaasDb} from './lib/saas-db.mjs';
+import {createSaasAuthService} from './lib/saas-auth-service.mjs';
+import {clearSessionCookie,sessionCookie} from './lib/saas-auth.mjs';
+import {createRateLimiter} from './lib/saas-rate-limit.mjs';
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const chromeDiagnostics=diagnosticStore();
 const localChrome=chromeRelay();
@@ -29,6 +33,10 @@ await fs.mkdir(path.join(DATA,'images'),{recursive:true});await fs.mkdir(path.jo
 const products=await materialCatalog(DATA);
 const quotes=materialQuotes();
 const manualImageAuth=process.argv.includes('--image-auth=manual');
+const saasMode=process.env.MATERIAL_ATLAS_SAAS_MODE==='1'||(!!process.env.DATABASE_URL&&process.env.MATERIAL_ATLAS_SAAS_MODE!=='0');
+const saasDb=process.env.DATABASE_URL?createSaasDb({connectionString:process.env.DATABASE_URL}):null;
+const saasAuth=saasDb?createSaasAuthService({db:saasDb}):null;
+const authRateLimiter=createRateLimiter({windowMs:60_000,maxEntries:20_000});
 const imageCredentialStore=credentialStore(DATA);
 const gptEndpointStore=imageEndpointStore(DATA);
 const gptEndpoint={value:await gptEndpointStore.read()};
@@ -49,6 +57,14 @@ let storeQueue=Promise.resolve();const jobs=new Map();const searchCache=new Map(
 const addresses=Object.values(os.networkInterfaces()).flat().filter(x=>x?.family==='IPv4'&&!x.internal).map(x=>x.address);
 function saveCases(){const text=JSON.stringify(cases);storeQueue=storeQueue.catch(()=>{}).then(async()=>{const tmp=path.join(DATA,'cases.tmp');await fs.writeFile(tmp,text);await fs.rename(tmp,path.join(DATA,'cases.json'));});return storeQueue;}
 function send(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));}
+function sendSaasError(res,error){
+  const status=Number.isInteger(error?.statusCode)&&error.statusCode>=400&&error.statusCode<500?error.statusCode:500;
+  const expose=status<500&&typeof error?.code==='string'&&error.code.length<80;
+  if(status===429&&Number.isInteger(error?.retryAfter))res.setHeader('Retry-After',String(error.retryAfter));
+  return send(res,status,{error:expose?error.message:'服务器暂时无法完成请求。',code:expose?error.code:'INTERNAL_ERROR'});
+}
+function saasUnavailable(res){return send(res,503,{error:'SaaS 数据库尚未配置。',code:'SAAS_NOT_CONFIGURED'});}
+function requestMeta(req){return {userAgent:String(req.headers['user-agent']||''),ip:req.socket?.remoteAddress||''};}
 async function json(req,max=13_000_000){if(!req.headers['content-type']?.startsWith('application/json'))throw new Error('请使用 JSON 请求。');let size=0;const chunks=[];for await(const c of req){size+=c.length;if(size>max)throw new Error('提交内容过大，请压缩后重试。');chunks.push(c);}try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new Error('请求格式无效。');}}
 function text(s,max=200){return typeof s==='string'?s.trim().slice(0,max):'';}
 function publicCase(c){const {embedding,...rest}=c;return {...rest,indexed:!!embedding};}
@@ -94,7 +110,7 @@ function safeBoard(body){
   for(let i=0;i<regions.length;i++){const cost=globalThis.MaterialCost.safeCost(body.regions[i]?.cost);if(cost?.selected&&cost.selected.materialId!==regions[i].materialId)throw new Error('已选产品与区域材料类别不符，请重新选材。');if(cost)regions[i].cost=cost;}
   const savedIds=[...new Set((Array.isArray(body.savedIds)?body.savedIds:[]).filter(x=>typeof x==='string'&&cases.some(c=>c.id===x)))].slice(0,100);
   const caseLinks=Object.fromEntries(regions.map(r=>[r.id,(Array.isArray(body.caseLinks?.[r.id])?body.caseLinks[r.id]:[]).filter(id=>savedIds.includes(id)).slice(0,100)]));
-  return {...(Object.hasOwn(body,'activeId')?{activeId:regions.some(r=>r.id===body.activeId)?body.activeId:null}:{}),title:text(body.title,120)||'未命名材料看板',brief:text(body.brief,1000),image,scene:SCENES.some(x=>x.id===body.scene)?body.scene:'living',style:STYLES.some(x=>x.id===body.style)?body.style:'warm',regions,savedIds,caseLinks,theme:['paper','dark','gallery'].includes(body.theme)?body.theme:'paper'};
+  return {...(Object.hasOwn(body,'activeId')?{activeId:regions.some(r=>r.id===body.activeId)?body.activeId:null}:{}),title:text(body.title,120)||'未命名材料看板',brief:text(body.brief,1000),customerGoal:['designer','client','home'].includes(body.customerGoal)?body.customerGoal:'designer',image,scene:SCENES.some(x=>x.id===body.scene)?body.scene:'living',style:STYLES.some(x=>x.id===body.style)?body.style:'warm',regions,savedIds,caseLinks,theme:['paper','dark','gallery'].includes(body.theme)?body.theme:'paper'};
 }
 async function pinterestSearch(q){
   const existing=searchCache.get(q);if(existing&&Date.now()-existing.time<300000)return existing.data;
@@ -110,8 +126,53 @@ const server=http.createServer(async(req,res)=>{
       if(req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return send(res,403,{error:'请从网站页面发起操作。'});
       if(req.headers['sec-fetch-site']==='cross-site')return send(res,403,{error:'不允许跨站写入。'});
     }
+    if(p.startsWith('/v1/')){
+      if(!saasAuth)return saasUnavailable(res);
+      try{
+        if(req.method==='POST'&&p==='/v1/auth/register'){
+          const body=await json(req,20000);const meta=requestMeta(req);authRateLimiter.check('register:ip:'+meta.ip,8);const result=await saasAuth.register({...body,...meta});
+          res.setHeader('Set-Cookie',sessionCookie(result.token,30*24*60*60));
+          return send(res,201,{data:{user:result.user,workspace:result.workspace}});
+        }
+        if(req.method==='POST'&&p==='/v1/auth/login'){
+          const body=await json(req,20000);const meta=requestMeta(req);const emailKey=String(body.email||'').trim().toLowerCase().slice(0,320);authRateLimiter.check('login:ip:'+meta.ip,20);authRateLimiter.check('login:email:'+emailKey,10);const result=await saasAuth.login({...body,...meta});
+          res.setHeader('Set-Cookie',sessionCookie(result.token,30*24*60*60));
+          return send(res,200,{data:{user:result.user,workspace:result.workspace}});
+        }
+        if(req.method==='POST'&&p==='/v1/auth/logout'){
+          await saasAuth.logout(req);res.setHeader('Set-Cookie',clearSessionCookie());return send(res,204,{});
+        }
+        if(req.method==='GET'&&p==='/v1/auth/me'){
+          const auth=await saasAuth.authenticate(req);return send(res,200,{data:{user:{id:auth.user.id,email:auth.user.email,displayName:auth.user.display_name,status:auth.user.status,region:auth.user.region},activeWorkspaceId:auth.session.active_workspace_id}});
+        }
+        if(req.method==='POST'&&p==='/v1/auth/email-verification/request'){
+          await saasAuth.authenticate(req);return send(res,202,{data:{accepted:true}});
+        }
+        if(req.method==='POST'&&p==='/v1/auth/password-reset/request'){
+          return send(res,202,{data:{accepted:true}});
+        }
+        if(req.method==='POST'&&p==='/v1/auth/password-reset/confirm'){
+          return send(res,501,{error:'密码找回邮件服务尚未接入。',code:'PASSWORD_RESET_PROVIDER_UNAVAILABLE'});
+        }
+        if(req.method==='GET'&&p==='/v1/workspaces'){
+          const result=await saasAuth.listWorkspaces(req);return send(res,200,{data:{items:result.items}});
+        }
+        const workspaceRoute=p.match(/^\/v1\/workspaces\/([a-f0-9-]{36})$/);
+        if(req.method==='GET'&&workspaceRoute){
+          const auth=await saasAuth.authenticate(req);const workspaceId=workspaceRoute[1];const membership=await saasDb.getWorkspaceMembership(auth.user.id,workspaceId);
+          if(!membership||membership.status!=='active')throw Object.assign(new Error('无权访问该工作空间。'),{statusCode:404,code:'WORKSPACE_NOT_FOUND'});
+          const items=await saasDb.listWorkspaces(auth.user.id);const workspace=items.find(item=>item.id===workspaceId);return send(res,200,{data:{workspace:workspace||null}});
+        }
+        const switchRoute=p.match(/^\/v1\/workspaces\/([a-f0-9-]{36})\/switch$/);
+        if(req.method==='POST'&&switchRoute){
+          const result=await saasAuth.switchWorkspace(req,switchRoute[1]);res.setHeader('Set-Cookie',sessionCookie(result.auth.token,30*24*60*60));return send(res,200,{data:{workspace:result.workspace}});
+        }
+        return send(res,404,{error:'接口不存在。',code:'ROUTE_NOT_FOUND'});
+      }catch(error){return sendSaasError(res,error);}
+    }
+    if(saasMode&&p.startsWith('/api/')&&!['/api/health','/api/status'].includes(p))return send(res,503,{error:'此旧接口尚未完成租户权限改造。',code:'LEGACY_API_DISABLED'});
     if(req.method==='GET'&&p==='/api/health')return send(res,200,{service:'material-atlas',status:'ready',build:'20261214-team',pid:process.pid,portableId:process.argv.find(x=>x.startsWith('--portable-id='))?.slice(14)});
-    if(req.method==='GET'&&p==='/api/status')return send(res,200,{model:modelState,segmentation:segmentState,browser:browserState,caseCount:cases.length,addresses:[],port:PORT,extensionPath:path.join(ROOT,'chrome-extension'),directSearch:{baidu:true,googleLensApi:lensApiStatus()},materials:MATERIALS,styles:STYLES,scenes:SCENES,pinterest:'Pinterest 视觉搜图；需要登录或验证时请在原站完成'});
+    if(req.method==='GET'&&p==='/api/status')return send(res,200,saasMode?{model:modelState,segmentation:segmentState,browser:browserState,port:PORT,directSearch:{baidu:true},materials:MATERIALS,styles:STYLES,scenes:SCENES,saasMode:true}:{model:modelState,segmentation:segmentState,browser:browserState,caseCount:cases.length,addresses:[],port:PORT,extensionPath:path.join(ROOT,'chrome-extension'),directSearch:{baidu:true,googleLensApi:lensApiStatus()},materials:MATERIALS,styles:STYLES,scenes:SCENES,pinterest:'Pinterest 视觉搜图；需要登录或验证时请在原站完成'});
     if(req.method==='POST'&&p==='/api/search/lens-api/configure'){
       if(!isImageOwner(req))return send(res,403,{error:'Google Lens API 密钥只能在运行网站的本机配置。'});
       return send(res,200,configureLensApi(await json(req,4000)));
@@ -260,8 +321,8 @@ const server=http.createServer(async(req,res)=>{
       const b=await json(req);let info=null,embedding=null;if(b.image){info=await imageInfo(b.image);try{embedding=await embedImage(info.data);for(const c of cases.filter(c=>!c.embedding).slice(0,12)){const raw=await fs.readFile(path.join(DATA,'images',path.basename(c.image)));c.embedding=await embedImage('data:image/jpeg;base64,'+raw.toString('base64'));}await saveCases();}catch{}}
       const query=text(b.query,180);const materialId=MATERIALS.some(m=>m.id===b.materialId)?b.materialId:null;const results=cases.map(c=>({...publicCase(c),ranking:rankCase(c,{embedding,color:info?.color,materialId,query})})).sort((a,b)=>(b.ranking.score??-1)-(a.ranking.score??-1));return send(res,200,{items:results.slice(0,60),visualAvailable:!!embedding,method:embedding?'CLIP 图像特征＋平均色＋人工材料标签＋文字':'平均色＋人工材料标签＋文字；未使用视觉向量'});
     }
-    if(req.method==='GET'&&p==='/api/boards'){const names=await fs.readdir(path.join(DATA,'boards'));const items=[];for(const name of names.filter(x=>/^[a-f0-9-]+\.json$/.test(x))){try{const b=JSON.parse(await fs.readFile(path.join(DATA,'boards',name),'utf8'));items.push({id:b.id,title:b.title,updatedAt:b.updatedAt,regionCount:b.regions.length,caseCount:b.savedIds.length});}catch{}}return send(res,200,{items:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,100)});}
-    if(req.method==='POST'&&p==='/api/boards'){const b=await json(req);const board=safeBoard(b);const id=typeof b.id==='string'&&/^[a-f0-9-]{36}$/.test(b.id)?b.id:randomUUID();const saved={...board,id,updatedAt:new Date().toISOString()};const dest=path.join(DATA,'boards',id+'.json');const tmp=dest+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(saved));await fs.rename(tmp,dest);return send(res,201,{id,url:'/?board='+id,updatedAt:saved.updatedAt});}
+    if(req.method==='GET'&&p==='/api/boards'){const names=await fs.readdir(path.join(DATA,'boards'));const items=[];for(const name of names.filter(x=>/^[a-f0-9-]+\.json$/.test(x))){try{const b=JSON.parse(await fs.readFile(path.join(DATA,'boards',name),'utf8'));items.push({id:b.id,title:b.title,customerGoal:['designer','client','home'].includes(b.customerGoal)?b.customerGoal:'designer',updatedAt:b.updatedAt,regionCount:b.regions.length,caseCount:b.savedIds.length});}catch{}}return send(res,200,{items:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,100)});}
+    if(req.method==='POST'&&p==='/api/boards'){const b=await json(req);const board=safeBoard(b);const id=typeof b.id==='string'&&/^[a-f0-9-]{36}$/.test(b.id)?b.id:randomUUID();const saved={...board,id,updatedAt:new Date().toISOString()};const dest=path.join(DATA,'boards',id+'.json');const tmp=dest+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(saved));await fs.rename(tmp,dest);return send(res,201,{...saved,url:'/?board='+id});}
     if(req.method==='GET'&&/^\/api\/boards\/[a-f0-9-]{36}$/.test(p)){try{return send(res,200,JSON.parse(await fs.readFile(path.join(DATA,'boards',p.split('/').pop()+'.json'),'utf8')));}catch{return send(res,404,{error:'看板不存在。'});}}
     if(p.startsWith('/api/'))return send(res,404,{error:'接口不存在。'});
     if(!['GET','HEAD'].includes(req.method))return send(res,405,{error:'不支持的请求。'});

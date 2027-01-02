@@ -1,0 +1,24 @@
+services:
+  postgres-test:
+    image: postgres:16
+    container_name: material-atlas-postgres-test
+    restart: "no"
+    environment:
+      POSTGRES_DB: material_atlas_test
+      POSTGRES_USER: material_atlas_migrator
+      # This compose file is for localhost-only disposable testing.
+      # RLS tests run through a separate NOSUPERUSER/NOBYPASSRLS role created by the test.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - material_atlas_postgres_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U material_atlas_migrator -d material_atlas_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  material_atlas_postgres_test_data:
+    name: material-atlas-postgres-test-data

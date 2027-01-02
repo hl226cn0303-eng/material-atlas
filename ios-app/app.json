@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "魔镜",
+    "slug": "material-atlas-ios",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.materialatlas.app",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "mojing",
+    "extra": {
+      "eas": {
+        "projectId": "b67b8919-8b14-487e-8bd2-c522bacdc454"
+      }
+    },
+    "owner": "hl226cn0303"
+  }
+}
