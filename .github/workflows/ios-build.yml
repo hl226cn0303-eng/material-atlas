@@ -37,6 +37,9 @@ jobs:
           cp -R "$APP" build/Payload/
           (cd build && zip -qry MagicMirror-unsigned.ipa Payload)
           ls -lh build/MagicMirror-unsigned.ipa
+          du -sh "$APP"
+          find build/Payload -type f | head -20
+          echo "::warning::IPA_SIZE=$(stat -f%z build/MagicMirror-unsigned.ipa) SHA256=$(shasum -a 256 build/MagicMirror-unsigned.ipa | cut -d' ' -f1)"
 
       - name: Upload app artifact
         uses: actions/upload-artifact@v4
