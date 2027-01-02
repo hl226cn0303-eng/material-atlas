@@ -22,10 +22,14 @@ jobs:
         run: |
           cd ios
           set -o pipefail
-          xcodebuild -project MagicMirror.xcodeproj -scheme MagicMirror \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug build CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/build.log | tail -5
-          grep -E " error: " /tmp/build.log | head -12 | sed -E 's/^/::error::/' || true
+          if ! xcodebuild -project MagicMirror.xcodeproj -scheme MagicMirror \
+              -destination 'generic/platform=iOS Simulator' \
+              -configuration Debug build CODE_SIGNING_ALLOWED=NO 2>&1 | tee /tmp/build.log | tail -5; then
+            echo "===== Swift compile errors ====="
+            grep -E "error:" /tmp/build.log | grep -v "^$" | head -20 || true
+            grep -E "error:" /tmp/build.log | head -10 | sed -E 's/^/::error::/' || true
+            exit 1
+          fi
 
       - name: Package unsigned IPA (for Sideloadly / AltStore / TrollStore)
         run: |
